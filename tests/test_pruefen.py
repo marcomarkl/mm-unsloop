@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-SKILL = REPO / "plugins" / "at-unsloop" / "skills" / "at-unsloop"
+SKILL = REPO / "plugins" / "mm-unsloop" / "skills" / "at-unsloop"
 SKRIPT = SKILL / "scripts" / "pruefen.py"
 
 _spec = importlib.util.spec_from_file_location("pruefen", SKRIPT)

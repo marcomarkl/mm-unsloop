@@ -1,14 +1,14 @@
 {
-  "name": "at-unsloop",
+  "name": "mm-unsloop",
   "interface": {
-    "displayName": "at-unsloop"
+    "displayName": "mm-unsloop"
   },
   "plugins": [
     {
-      "name": "at-unsloop",
+      "name": "mm-unsloop",
       "source": {
         "source": "local",
-        "path": "./plugins/at-unsloop"
+        "path": "./plugins/mm-unsloop"
       },
       "policy": {
         "installation": "AVAILABLE",
