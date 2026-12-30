@@ -30,7 +30,12 @@ jobs:
         run: |
           # checkout legt das Tag ohne Nachricht an, daher neu holen.
           git fetch --force --quiet origin "refs/tags/$TAG:refs/tags/$TAG"
-          git tag -l --format='%(contents:body)' "$TAG" > dist/text.md
+          # Die erste Zeile entfällt, wenn sie nur den Titel des Releases wiederholt.
+          titel=$(git tag -l --format='%(contents:subject)' "$TAG")
+          {
+            [[ $titel == "mm-unsloop ${TAG#v}" ]] || printf '%s\n\n' "$titel"
+            git tag -l --format='%(contents:body)' "$TAG"
+          } > dist/text.md
           # Erst Entwurf, dann veröffentlichen: Danach ist das Release unveränderlich.
           gh release create "$TAG" --verify-tag --draft --title "mm-unsloop ${TAG#v}" --notes-file dist/text.md dist/*.zip
           gh release edit "$TAG" --draft=false --latest

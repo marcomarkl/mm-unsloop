@@ -246,6 +246,8 @@ RE_RANGES = [
 ]
 RE_EM_DASH = re.compile("[" + EM_DASH + HORIZONTAL_BAR + "]")
 RE_DOUBLE_HYPHEN = re.compile(r"(?<=\w)--(?=\w)")
+# Double hyphens in anchors (#old--new) and HTML tags are not dashes.
+RE_ANCHOR = re.compile(r"#\S*|<[A-Za-z/][^<>]*>")
 RE_FREE_HYPHEN = re.compile(r"(?<=[^\s|]) -{1,2} (?=[^\s|])")
 RE_EN_DASH = re.compile(EN_DASH)
 RE_EN_DASH_LEFT = re.compile(r"(?:\d|%|\d0s|(?<!\w)(?:a\.m\.|p\.m\.|am|pm|AM|PM))\s?$")
@@ -402,6 +404,11 @@ RE_EMOJI = re.compile(
 )
 RE_DIVIDER = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
 RE_HEADING = re.compile(r"^\s*#{1,6}\s+(.+?)\s*#*\s*$")
+# A fence opens with at least three characters. After backticks, no further
+# backtick may follow on the line, otherwise it is inline code.
+RE_FENCE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})")
+# A closing quotation mark or bracket after the sentence mark still ends a sentence.
+RE_SENTENCE_END = re.compile(r"[.!?:][\"'\u201d\u2019)\]*_]*\s*$")
 RE_MARKER = re.compile(r"^\s*<!--\s*check:(off|on)\s*-->\s*$")
 FUNCTION_WORDS = {
     "a", "an", "the", "and", "or", "but", "nor", "of", "in", "on", "at", "to", "for", "with",
@@ -471,6 +478,31 @@ def all_content_words_capitalized(title: str) -> bool:
     return bool(content) and all(w[0].isupper() for w in content)
 
 
+def code_block_end(lines: list[str], index: int, fence: str, unclosed: dict[str, int]) -> int:
+    """Index of the last line of the code block that starts at index.
+
+    A block ends with the same character in at least the same length. Without
+    a counterpart, only the fence line itself counts, otherwise the rest of the
+    file would silently go unchecked. unclosed remembers failed searches per
+    character.
+    """
+    if len(fence) >= unclosed.get(fence[0], len(fence) + 1):
+        return index
+    for i in range(index + 1, len(lines)):
+        s = lines[i].strip()
+        if len(s) >= len(fence) and not s.strip(fence[0]):
+            return i
+    unclosed[fence[0]] = len(fence)
+    return index
+
+
+def decode(data: bytes, name: str) -> str:
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise CheckError(f"{name}: not valid UTF-8 ({error.reason} at position {error.start})") from error
+
+
 def check_text(
     text: str,
     name: str,
@@ -494,7 +526,8 @@ def check_text(
     # Inside a check:off region, code fences do not count, otherwise an open
     # fence would swallow the closing marker.
     active: list[tuple[int, str] | None] = []
-    in_code = False
+    code_until = -1  # last line of the current code block
+    unclosed: dict[str, int] = {}
     off_since: int | None = None
     front_matter = bool(lines) and lines[0].strip() == "---"
     for index, raw in enumerate(lines):
@@ -508,7 +541,10 @@ def check_text(
                 front_matter = False
                 active.append(None)
                 continue
-        marker = None if in_code else RE_MARKER.match(raw)
+        if index <= code_until:
+            active.append(None)
+            continue
+        marker = RE_MARKER.match(raw)
         if marker:
             off_since = nr if marker.group(1) == "off" else None
             active.append(None)
@@ -516,11 +552,9 @@ def check_text(
         if off_since is not None:
             active.append(None)
             continue
-        if s.startswith("```") or s.startswith("~~~"):
-            in_code = not in_code
-            active.append(None)
-            continue
-        if in_code:
+        opening = RE_FENCE.match(raw)
+        if opening:
+            code_until = code_block_end(lines, index, opening.group(1), unclosed)
             active.append(None)
             continue
         active.append((nr, raw))
@@ -550,7 +584,7 @@ def check_text(
         if not RE_BLOCKQUOTE.sub("", raw).strip():
             new_paragraph = True
             continue
-        sentence_start = new_paragraph or previous.rstrip().endswith((".", "!", "?", ":"))
+        sentence_start = new_paragraph or bool(RE_SENTENCE_END.search(previous))
         previous = raw
 
         masked = mask(raw, quotes=True)
@@ -575,8 +609,12 @@ def check_text(
                 taken.update(range(m.start(), m.end()))
         for m in RE_EM_DASH.finditer(masked):
             report(nr, "em-dash", raw, m.start(), m.end())
+        anchors: set[int] = set()
+        for m in RE_ANCHOR.finditer(masked):
+            anchors.update(range(m.start(), m.end()))
         for m in RE_DOUBLE_HYPHEN.finditer(masked):
-            report(nr, "em-dash", raw, m.start(), m.end(), "double hyphen as a dash")
+            if m.start() not in anchors:
+                report(nr, "em-dash", raw, m.start(), m.end(), "double hyphen as a dash")
         for m in RE_FREE_HYPHEN.finditer(masked):
             if m.start() not in taken and m.start() + 1 not in taken:
                 report(nr, "em-dash", raw, m.start(), m.end(), "free-standing hyphen as a dash")
@@ -596,7 +634,7 @@ def check_text(
             m = RE_CONNECTOR_START.match(masked)
             if m:
                 paragraph_starts.append((nr, raw, m))
-        new_paragraph = False
+        new_paragraph = is_heading
 
         for m in RE_COLON_REVEAL.finditer(masked):
             report(nr, "colon-reveal", raw, m.start(), m.end())
@@ -761,14 +799,14 @@ def main(argv: list[str] | None = None) -> int:
         everything: list[Finding] = []
         for file in args.files:
             if file == "-":
-                text = sys.stdin.buffer.read().decode("utf-8-sig")
                 name = "<stdin>"
+                text = decode(sys.stdin.buffer.read(), name)
             else:
                 path = Path(file)
                 if not path.is_file():
                     raise CheckError(f"File not found: {file}")
-                text = path.read_text(encoding="utf-8-sig")
                 name = file
+                text = decode(path.read_bytes(), name)
             everything.extend(check_text(text, name, wordlist, vocabulary, artifacts, set(args.ignore_rule)))
     except (CheckError, UnicodeDecodeError, OSError) as error:
         print(f"Error: {error}", file=sys.stderr)

@@ -63,12 +63,15 @@ Varianten sind mit `/` getrennt. Das englische Skript ergänzt keine Endungen, d
 
 Die Tabellen und die absichtlich fehlerhaften Beispiele stehen zwischen `<!-- pruefen:aus -->` und `<!-- pruefen:an -->`, im Englischen zwischen `<!-- check:off -->` und `<!-- check:on -->`. Ein Marker zählt nur als eigene Kommentarzeile. Eine Erwähnung wie in diesem Absatz schaltet nichts ab. Fehlt der Endmarker, endet das Skript mit Exit 2. Im Ausnahmebereich zählen keine Codezäune, sonst verschluckt ein offener Zaun den Endmarker.
 
+Ein Codeblock endet nur mit demselben Zeichen in mindestens gleicher Länge. Ein Zaun ohne Gegenstück zählt nicht als Codeblock, sonst bliebe der Rest der Datei still ungeprüft.
+
 ### Maskierung
 
 Geprüft wird zeilenweise auf einer maskierten Kopie, die Positionen bleiben erhalten. Die Reihenfolge zählt: zuerst Inline-Code, dann Zitate, dann Linkziele, URLs und Dateinamen. Zitate kommen vor den URLs, weil eine URL am Zitatende sonst das schließende Zeichen verschluckt. Codeblöcke, Ausnahmebereiche und die Begrenzer des Frontmatters werden übersprungen.
 
 - Artefakte werden mit sichtbaren URLs geprüft, weil Tracking-Parameter in Links stecken.
 - Die Prüfung der Anführungszeichen lässt Zitate sichtbar, sonst fände sie nichts.
+- Der doppelte Bindestrich zählt in Ankern (`#alt--neu`) und in HTML-Tags nicht.
 - Im Englischen werden gerade Zitate nur bei einer geraden Anzahl von Zeichen in der Zeile maskiert, weil Zollzeichen sonst die Paare verschieben.
 
 Spannen und Beträge werden vor den Strichen geprüft, damit ein Strich nicht doppelt zählt. Neue Regeln brauchen einen Eintrag in `REGELN` oder `RULES`, sonst lassen sie sich nicht abschalten.
@@ -117,7 +120,7 @@ Vorgaben für jede `SKILL.md`:
 1. Version in beiden Manifesten anheben. Ohne neue Version übernimmt Claude Code das Update nicht.
 2. In `docs/unternehmen.md` das Beispiel für `ref` auf die neue Version setzen.
 3. Tests und beide `plugin validate` laufen lassen, Pull Request öffnen, grüne Prüfung abwarten und zusammenführen.
-4. Gleich danach das Tag `v1.2.3` mit einer Nachricht setzen und pushen. Die Nachricht nennt, welcher Skill sich geändert hat, und wird zum Text des Releases. `release.yml` prüft das Tag gegen die Manifeste, baut die drei ZIPs und veröffentlicht. Von Hand entsteht kein Release.
+4. Gleich danach das Tag `v1.2.3` mit einer Nachricht setzen und pushen. Die Nachricht nennt, welcher Skill sich geändert hat, und wird zum Text des Releases. Lautet die erste Zeile nur `mm-unsloop 1.2.3`, entfällt sie dort. `release.yml` prüft das Tag gegen die Manifeste, baut die drei ZIPs und veröffentlicht. Von Hand entsteht kein Release.
 5. Im Repo `mm-unsloop-firmenvorlage` unter „Actions“ den Workflow starten und den Pull Request zusammenführen. So beginnen neue Firmen mit dem aktuellen Stand. In öffentlichen Repos schaltet GitHub Zeitpläne nach 60 Tagen ohne Aktivität ab, darauf ist also kein Verlass.
 
 Ein veröffentlichtes Release und sein Tag sind unveränderlich. Ein Fehler wird mit der nächsten Version behoben.

@@ -39,6 +39,8 @@ class Sprache:
     wort_im_zitat_url: str
     verbindung: tuple[str, str]
     frage: str
+    satz_zitat: str  # endet mit Satzzeichen und Anführungszeichen
+    stichworte: str  # Stichwortliste ohne Verb
 
 
 DE = Sprache(
@@ -46,7 +48,8 @@ DE = Sprache(
     skript=SKILLS / "at-unsloop" / "scripts" / "pruefen.py",
     regel={"strich": "gedankenstrich", "spanne": "spanne", "wort": "wortliste", "verbindung": "verbindungswort",
            "frage": "ueberleitungsfrage", "header": "inline-header", "liste": "listenzeichen", "fett": "fett",
-           "artefakt": "artefakt", "platzhalter": "platzhalter", "emoji": "emoji", "linie": "trennlinie"},
+           "artefakt": "artefakt", "platzhalter": "platzhalter", "emoji": "emoji", "linie": "trennlinie",
+           "stichworte": "stichwortliste"},
     option={"regeln": "--regeln", "ignoriere": "--ignoriere-regel", "wortliste": "--wortliste",
             "artefakte": "--artefakte"},
     feld={"datei": "datei", "zeile": "zeile", "regel": "regel", "ausschnitt": "ausschnitt", "hinweis": "hinweis"},
@@ -58,13 +61,16 @@ DE = Sprache(
     wort_im_zitat_url="Er schrieb „Treffen im Januar auf https://x.at“ dazu.",
     verbindung=("Außerdem gilt das.", "Zudem gilt jenes."),
     frage="Und jetzt?",
+    satz_zitat="Er sagte: „Das passt.“",
+    stichworte="Presseanfrage, Kooperation oder Einladung: Schreib mir gerne eine Mail.",
 )
 EN = Sprache(
     name="en",
     skript=SKILLS / "en-unsloop" / "scripts" / "check.py",
     regel={"strich": "em-dash", "spanne": "range", "wort": "british", "verbindung": "connector",
            "frage": "transition-question", "header": "inline-header", "liste": "bullet-char", "fett": "bold",
-           "artefakt": "artifact", "platzhalter": "placeholder", "emoji": "emoji", "linie": "divider"},
+           "artefakt": "artifact", "platzhalter": "placeholder", "emoji": "emoji", "linie": "divider",
+           "stichworte": "keyword-list"},
     option={"regeln": "--rules", "ignoriere": "--ignore-rule", "wortliste": "--wordlist",
             "artefakte": "--artifacts"},
     feld={"datei": "file", "zeile": "line", "regel": "rule", "ausschnitt": "excerpt", "hinweis": "hint"},
@@ -76,6 +82,8 @@ EN = Sprache(
     wort_im_zitat_url='He wrote "the colour at https://x.com" there.',
     verbindung=("Moreover, this holds.", "Furthermore, that holds."),
     frage="Why does this matter?",
+    satz_zitat='He said, "That works."',
+    stichworte="Prices, fees or rebates: we lower the prices today.",
 )
 SPRACHEN = (DE, EN)
 
@@ -128,6 +136,14 @@ class Gemeinsam(unittest.TestCase):
             "[Alpha](#a--b)": [],
             "Alpha 2020-2024.": ["spanne"],
             "Alpha 2026-11-25.": [],
+        })
+
+    def test_anker_sind_keine_striche(self):
+        self.gleich({
+            "Alpha [docs/x.md#a--b](docs/x.md#a--b).": [],
+            "[alpha]: #a--b": [],
+            "<div class=btn--primary>": [],
+            "Alpha #a--b und Alpha--Beta.": ["strich"],
         })
 
     def test_form(self):
@@ -183,6 +199,40 @@ class Gemeinsam(unittest.TestCase):
                 self.assertEqual(regeln(s, f"{s.aus}\n```\nx\n{s.an}\n\n{s.wort}"), ["wort"])
                 offen = lauf(s, "-", eingabe=f"{s.satz}\n{s.aus}\n{s.wort}".encode("utf-8"))
                 self.assertEqual(offen.returncode, 2)
+
+    def test_codezaeune(self):
+        # Ein Block endet nur mit demselben Zeichen in mindestens gleicher Länge.
+        for s in SPRACHEN:
+            for zaun in (
+                "```alpha beta```",
+                "~~~\n```\n~~~",
+                "````\n```\n````",
+                f"````\n```\n{s.aus}\n```\n````",
+                "```\n```python\n```",
+                "```\nalpha\n`````",
+                "```",  # ohne Gegenstück kein Codeblock, sonst bliebe der Rest ungeprüft
+                "~~~\n```\nalpha\n```",
+            ):
+                with self.subTest(sprache=s.name, zaun=zaun):
+                    self.assertEqual(regeln(s, f"{zaun}\n\n{s.wort}"), ["wort"])
+            with self.subTest(sprache=s.name):
+                self.assertEqual(regeln(s, f"~~~\n{s.wort}\n~~~"), [])
+
+    def test_satzanfang_nach_ueberschrift_und_zitat(self):
+        for s in SPRACHEN:
+            for davor in ("# Alpha", s.satz_zitat):
+                with self.subTest(sprache=s.name, davor=davor):
+                    self.assertEqual(regeln(s, f"{davor}\n{s.stichworte}"), ["stichworte"])
+
+    def test_falsche_kodierung_nennt_die_datei(self):
+        for s in SPRACHEN:
+            with self.subTest(sprache=s.name), tempfile.TemporaryDirectory() as ordner:
+                gut, schlecht = Path(ordner) / "gut.md", Path(ordner) / "schlecht.md"
+                gut.write_text(s.satz, encoding="utf-8")
+                schlecht.write_bytes(b"\xfcber")
+                ergebnis = lauf(s, str(gut), str(schlecht))
+                self.assertEqual(ergebnis.returncode, 2)
+                self.assertIn("schlecht.md", ergebnis.stderr.decode("utf-8"))
 
     def test_byte_order_mark(self):
         for s in SPRACHEN:

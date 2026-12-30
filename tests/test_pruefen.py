@@ -197,6 +197,9 @@ class Zeichen(unittest.TestCase):
         self.assertEqual(regeln('Ein 27" Monitor, genannt „breit“, steht bereit.'), set())
         self.assertIn("anfuehrungszeichen", regeln('Ein 27" Monitor heißt "breit".'))
         self.assertIn("anfuehrungszeichen", regeln('Eine Quote wie „38 von 38" hilft nicht.'))
+        self.assertIn("anfuehrungszeichen", regeln('Erst „38 von 38", dann „alles gut“.'))
+        self.assertEqual(regeln('Er sagte: „Der 27"-Monitor ist gut.“'), set())
+        self.assertEqual(regeln('Er sagte: „Ich nehme 27"“, und ging.'), set())
 
     def test_betrag(self):
         self.assertEqual(regeln(f"Das kostet 12,{HG} im Monat."), {"betrag"})
