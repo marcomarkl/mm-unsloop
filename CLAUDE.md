@@ -41,7 +41,7 @@ Jeder Skill-Ordner ist in sich vollständig. Dateien, die sich Skills über Ordn
 
 `SKILL.md` wird bei jedem Auslösen geladen, die Dateien in `references/` nur bei Bedarf. Details, Listen und Beispiele gehören deshalb nach `references/`. README.md, README.en.md und `docs/` sind für Menschen, diese Datei ist für Claude Code. Die Skills laden keine davon.
 
-Firmen bekommen das Plugin über das ZIP am Release oder über das Vorlagen-Repo `marcomarkl/mm-unsloop-firmenvorlage`. Dieses enthält eine Kopie von `plugins/mm-unsloop` und einen Workflow, der bei neuen Releases einen Pull Request öffnet. Er verlässt sich auf Tags der Form `v1.2.3`, auf den Pfad `plugins/mm-unsloop` und auf Name und Version in beiden Manifesten. Wer daran etwas ändert, bricht die Updates in allen Firmen-Repos.
+Firmen bekommen das Plugin über das ZIP am Release oder, wenn sie nur Claude Code verwenden, über Managed Settings mit einem festen Tag der Form `v1.2.3`. Wer das Tag-Format oder den Pfad `plugins/mm-unsloop` ändert, bricht diese Installationen.
 
 ## Prüfskripte
 
@@ -121,6 +121,5 @@ Vorgaben für jede `SKILL.md`:
 2. In `docs/unternehmen.md` das Beispiel für `ref` auf die neue Version setzen.
 3. Tests und beide `plugin validate` laufen lassen, Pull Request öffnen, grüne Prüfung abwarten und zusammenführen.
 4. Gleich danach das Tag `v1.2.3` mit einer Nachricht setzen und pushen. Die Nachricht nennt, welcher Skill sich geändert hat, und wird zum Text des Releases. Lautet die erste Zeile nur `mm-unsloop 1.2.3`, entfällt sie dort. `release.yml` prüft das Tag gegen die Manifeste, baut die drei ZIPs und veröffentlicht. Von Hand entsteht kein Release.
-5. Im Repo `mm-unsloop-firmenvorlage` unter „Actions“ den Workflow starten und den Pull Request zusammenführen. So beginnen neue Firmen mit dem aktuellen Stand. In öffentlichen Repos schaltet GitHub Zeitpläne nach 60 Tagen ohne Aktivität ab, darauf ist also kein Verlass.
 
 Ein veröffentlichtes Release und sein Tag sind unveränderlich. Ein Fehler wird mit der nächsten Version behoben.
