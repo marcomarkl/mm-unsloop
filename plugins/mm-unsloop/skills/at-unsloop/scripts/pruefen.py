@@ -8,7 +8,8 @@ Aufruf:
     EOF
 
 Treffer sind Hinweise, keine Urteile. Exit-Code 0 ohne Treffer, 1 mit
-Treffern, 2 bei Fehlern (etwa wenn die Wortliste fehlt).
+Treffern, 2 bei Fehlern (etwa wenn die Wortliste fehlt oder ein pruefen:aus
+ohne passendes pruefen:an bleibt).
 
 Nur Python-Standardbibliothek, ab Python 3.9.
 """
@@ -25,10 +26,10 @@ SKILL_ORDNER = Path(__file__).resolve().parent.parent
 STANDARD_WORTLISTE = SKILL_ORDNER / "references" / "oesterreichisch.md"
 STANDARD_ARTEFAKTE = SKILL_ORDNER / "references" / "artefakte.md"
 
-# Halbgeviertstrich und Geviertstrich, als Escape geschrieben, damit die
-# Datei selbst keines der Zeichen enthält.
-STRICHE = "\u2013\u2014"
-STRICH_KLASSE = "[-\u2013\u2014]"
+# Halbgeviertstrich, Geviertstrich und Horizontalstrich, als Escape geschrieben,
+# damit die Datei selbst keines der Zeichen enthält.
+STRICHE = "\u2013\u2014\u2015"
+STRICH_KLASSE = "(?:--|[-\u2013\u2014])"
 
 REGELN = {
     "gedankenstrich": "Komma, Punkt oder Klammer statt Gedankenstrich",
@@ -140,22 +141,27 @@ RE_DATEI = re.compile(
 RE_INLINE_CODE = re.compile(r"`[^`\n]*`")
 RE_ZITAT = re.compile(r"„[^“„\n]{0,300}“")
 RE_ZITATBLOCK = re.compile(r"^\s*(?:>\s?)+")
+# Nur das Ziel, damit „](“ für die Platzhalter-Prüfung sichtbar bleibt.
+RE_LINKZIEL = re.compile(r"(?<=\]\()[^()\s]+(?:\([^()\s]*\)[^()\s]*)*")
 
 
 def maskiere(zeile: str, zitate: bool, urls: bool = True) -> str:
     """Ersetzt nicht zu prüfende Bereiche durch Leerzeichen (Positionen bleiben).
 
     Markdown-Zitatzeichen am Zeilenanfang werden ebenfalls ausgeblendet, damit
-    Listen in Zitatblöcken wie gewöhnliche Listen behandelt werden.
+    Listen in Zitatblöcken wie gewöhnliche Listen behandelt werden. Die
+    Reihenfolge zählt: Zitate kommen nach dem Inline-Code, damit Zeichen im Code
+    nicht als Zitat gelten, und vor den URLs, weil eine URL am Zitatende sonst
+    das schließende Zeichen verschluckt.
     """
     zeichen = list(zeile)
     block = RE_ZITATBLOCK.match(zeile)
     if block:
         for i in range(block.end()):
             zeichen[i] = " "
-    muster = [RE_INLINE_CODE] + ([RE_URL, RE_DATEI] if urls else []) + ([RE_ZITAT] if zitate else [])
+    muster = [RE_INLINE_CODE] + ([RE_ZITAT] if zitate else []) + ([RE_LINKZIEL, RE_URL, RE_DATEI] if urls else [])
     for rx in muster:
-        for m in rx.finditer(zeile):
+        for m in rx.finditer("".join(zeichen)):
             for i in range(m.start(), m.end()):
                 zeichen[i] = " "
     return "".join(zeichen)
@@ -183,6 +189,7 @@ RE_SPANNEN = [
 ]
 RE_BETRAG = re.compile(r"\d," + STRICH_KLASSE + r"{1,2}")
 RE_STRICH = re.compile("[" + STRICHE + "]")
+RE_DOPPELSTRICH = re.compile(r"(?<=\w)--(?=\w)")
 RE_BINDESTRICH_FREI = re.compile(r"(?<=[^\s|]) -{1,2} (?=[^\s|])")
 
 RE_KONTRAST = [
@@ -226,7 +233,7 @@ STICHWORT_EINLEITUNG = {"Ob", "Egal", "Ganz"}
 
 def stichwortlisten(maske: str, satzanfang: bool = True) -> list[tuple[int, int]]:
     s = maske.strip()
-    if not s or s[0] in "#|-*+" or re.match(r"\d+[.)]\s", s) or "**" in s:
+    if not s or s[0] in "#|-*+" or re.match(r"\d+[.)]\s", s) or "**" in s or "__" in s:
         return []
     funde = []
     for m in RE_STICHWORTLISTE.finditer(maske):
@@ -286,13 +293,14 @@ RE_VERB_STEIF = re.compile(
 RE_LEHNUEBERSETZUNG_JAHR = re.compile(r"\bin (?:19|20)\d{2}\b(?!\s*(?:Fällen|Euro|Stück|Exemplaren))")
 
 RE_PLATZHALTER = re.compile(
-    r"\[[^\]\n]*?(?:einfügen|ergänzen|Platzhalter|Name|Datum|Firma|TBD|XXX)[^\]\n]*\](?!\()"
+    r"\[[^\]\n]*?(?:einfügen|ergänzen|Platzhalter|Name|Datum|Firma|TBD|TODO|XXX)[^\]\n]*\](?!\()"
     r"|\bLorem ipsum\b|\bX{3,}\b"
 )
 RE_EMOJI = re.compile(
     r"^\s*(?:[-*+>]\s+|#{1,6}\s+)?[\U0001F300-\U0001FAFF☀-➿⭐✅]"
 )
 RE_TRENNLINIE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
+RE_MARKER = re.compile(r"^\s*<!--\s*pruefen:(aus|an)\s*-->\s*$")
 RE_UEBERSCHRIFT = re.compile(r"^\s*#{1,6}\s+(.+?)\s*#*\s*$")
 FUNKTIONSWOERTER = {
     "Und", "Oder", "Aber", "Im", "In", "Am", "An", "Auf", "Aus", "Bei", "Mit", "Nach",
@@ -308,6 +316,17 @@ def ausschnitt(zeile: str, start: int, ende: int, rand: int = 30) -> str:
     b = min(len(zeile), ende + rand)
     text = zeile[a:b].strip()
     return ("…" if a > 0 else "") + text + ("…" if b < len(zeile) else "")
+
+
+def ist_zollzeichen(zeile: str, pos: int) -> bool:
+    """Ein gerades Zeichen nach einer Ziffer (27") steht für Zoll.
+
+    Ausgenommen ist das Ende eines Zitats, das mit „ offen ist („38 von 38").
+    """
+    davor = zeile[:pos]
+    if not davor or not davor[-1].isdigit():
+        return False
+    return davor.rfind("„") <= max(davor.rfind("“"), davor.rfind('"'))
 
 
 def pruefe_text(
@@ -328,10 +347,12 @@ def pruefe_text(
     zeilen = text.splitlines()
 
     # Aktive Zeilen bestimmen: Codeblöcke, pruefen:aus-Bereiche und
-    # Frontmatter-Begrenzer werden übersprungen.
+    # Frontmatter-Begrenzer werden übersprungen. Marker zählen nur als eigene
+    # Kommentarzeile. Im pruefen:aus-Bereich zählen keine Codezäune, sonst
+    # verschluckt ein offener Zaun den Endmarker.
     aktiv: list[tuple[int, str] | None] = []
     im_code = False
-    im_aus = False
+    aus_seit: int | None = None
     frontmatter = bool(zeilen) and zeilen[0].strip() == "---"
     for index, roh in enumerate(zeilen):
         nr = index + 1
@@ -344,22 +365,24 @@ def pruefe_text(
                 frontmatter = False
                 aktiv.append(None)
                 continue
-        if "pruefen:aus" in s:
-            im_aus = True
+        marker = None if im_code else RE_MARKER.match(roh)
+        if marker:
+            aus_seit = nr if marker.group(1) == "aus" else None
             aktiv.append(None)
             continue
-        if "pruefen:an" in s:
-            im_aus = False
+        if aus_seit is not None:
             aktiv.append(None)
             continue
         if s.startswith("```") or s.startswith("~~~"):
             im_code = not im_code
             aktiv.append(None)
             continue
-        if im_code or im_aus:
+        if im_code:
             aktiv.append(None)
             continue
         aktiv.append((nr, roh))
+    if aus_seit is not None:
+        raise PruefFehler(f"{datei}: pruefen:aus in Zeile {aus_seit} ohne passendes pruefen:an")
 
     absatzanfaenge: list[tuple[int, str, re.Match[str]]] = []
     neuer_absatz = True
@@ -377,7 +400,8 @@ def pruefe_text(
             neuer_absatz = True
             continue
         nr, roh = eintrag
-        if not roh.strip():
+        # Eine leere Zeile, auch eine leere Zitatzeile („>“), beendet den Absatz.
+        if not RE_ZITATBLOCK.sub("", roh).strip():
             neuer_absatz = True
             continue
         satzanfang = neuer_absatz or vorige_zeile.rstrip().endswith((".", "!", "?", ":"))
@@ -385,7 +409,7 @@ def pruefe_text(
 
         maske = maskiere(roh, zitate=True)
         maske_ohne_zitat = maskiere(roh, zitate=False)
-        ist_ueberschrift = bool(RE_UEBERSCHRIFT.match(roh))
+        ist_ueberschrift = bool(RE_UEBERSCHRIFT.match(maske_ohne_zitat))
 
         # Artefakte stecken oft in URLs, daher bleiben URLs hier sichtbar.
         # Zitierte Erwähnungen („[cite: 1]“ in einer Änderungsliste) zählen nicht.
@@ -399,6 +423,8 @@ def pruefe_text(
         belegt: set[int] = set()
         for rx in RE_SPANNEN:
             for m in rx.finditer(maske):
+                if belegt.intersection(range(m.start(), m.end())):
+                    continue
                 melde(nr, "spanne", roh, m.start(), m.end())
                 belegt.update(range(m.start(), m.end()))
         for m in RE_BETRAG.finditer(maske):
@@ -407,6 +433,9 @@ def pruefe_text(
         for m in RE_STRICH.finditer(maske):
             if m.start() not in belegt:
                 melde(nr, "gedankenstrich", roh, m.start(), m.end())
+        for m in RE_DOPPELSTRICH.finditer(maske):
+            if m.start() not in belegt:
+                melde(nr, "gedankenstrich", roh, m.start(), m.end(), "doppelter Bindestrich als Gedankenstrich")
         for m in RE_BINDESTRICH_FREI.finditer(maske):
             if m.start() not in belegt:
                 melde(nr, "gedankenstrich", roh, m.start(), m.end(), "freistehender Bindestrich als Gedankenstrich")
@@ -432,8 +461,9 @@ def pruefe_text(
                 melde(nr, "stichwortliste", roh, a, b)
         for m in RE_FLOSKEL.finditer(maske):
             melde(nr, "floskel", roh, m.start(), m.end())
-        for m in RE_UEBERLEITUNGSFRAGE.finditer(maske):
-            melde(nr, "ueberleitungsfrage", roh, m.start(), m.end())
+        if not ist_ueberschrift:
+            for m in RE_UEBERLEITUNGSFRAGE.finditer(maske):
+                melde(nr, "ueberleitungsfrage", roh, m.start(), m.end())
 
         m = RE_INLINE_HEADER.match(maske)
         if m:
@@ -451,9 +481,9 @@ def pruefe_text(
 
         if "„" in maske_ohne_zitat or "„" in roh:
             deutsche_zeichen = True
-        pos = maske_ohne_zitat.find('"')
-        if pos >= 0:
-            gerade_zeichen.append((nr, roh, pos))
+        for pos, zeichen in enumerate(maske_ohne_zitat):
+            if zeichen == '"' and not ist_zollzeichen(maske_ohne_zitat, pos):
+                gerade_zeichen.append((nr, roh, pos))
         pos = maske_ohne_zitat.find("”")
         if pos >= 0:
             englische_zeichen.append((nr, roh, pos))
@@ -569,16 +599,16 @@ def main(argv: list[str] | None = None) -> int:
         alle: list[Treffer] = []
         for datei in args.dateien:
             if datei == "-":
-                text = sys.stdin.buffer.read().decode("utf-8")
+                text = sys.stdin.buffer.read().decode("utf-8-sig")
                 name = "<stdin>"
             else:
                 pfad = Path(datei)
                 if not pfad.is_file():
                     raise PruefFehler(f"Datei nicht gefunden: {datei}")
-                text = pfad.read_text(encoding="utf-8")
+                text = pfad.read_text(encoding="utf-8-sig")
                 name = datei
             alle.extend(pruefe_text(text, name, wortliste, artefakte, set(args.ignoriere_regel)))
-    except (PruefFehler, UnicodeDecodeError) as fehler:
+    except (PruefFehler, UnicodeDecodeError, OSError) as fehler:
         print(f"Fehler: {fehler}", file=sys.stderr)
         return 2
 

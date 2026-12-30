@@ -167,6 +167,8 @@ RE_QUOTE_STRAIGHT = re.compile(r'(?<!\w)"[^"\n]{0,300}?"(?=[\s.,;:!?)\]]|$)')
 RE_QUOTE_CURLY = re.compile("\u201c[^\u201c\u201d\n]{0,300}\u201d")
 RE_QUOTE_GERMAN = re.compile("\u201e[^\u201c\u201e\n]{0,300}\u201c")
 RE_BLOCKQUOTE = re.compile(r"^\s*(?:>\s?)+")
+# Only the target, so "](" stays visible for the placeholder check.
+RE_LINK_TARGET = re.compile(r"(?<=\]\()[^()\s]+(?:\([^()\s]*\)[^()\s]*)*")
 
 
 def blank(chars: list[str], start: int, end: int) -> None:
@@ -178,7 +180,10 @@ def mask(line: str, quotes: bool, urls: bool = True) -> str:
     """Replaces regions that are not checked with spaces (positions stay).
 
     Blockquote markers at the start of the line are blanked as well, so lists
-    inside blockquotes are treated like ordinary lists.
+    inside blockquotes are treated like ordinary lists. The order matters:
+    quotes come after inline code, so quotation marks inside code do not shift
+    the pairing, and before URLs, because a URL at the end of a quote would
+    otherwise swallow the closing mark.
     """
     chars = list(line)
     block = RE_BLOCKQUOTE.match(line)
@@ -186,19 +191,17 @@ def mask(line: str, quotes: bool, urls: bool = True) -> str:
         blank(chars, 0, block.end())
     for m in RE_INLINE_CODE.finditer(line):
         blank(chars, m.start(), m.end())
-    if urls:
-        for rx in (RE_URL, RE_FILE):
-            for m in rx.finditer(line):
-                blank(chars, m.start(), m.end())
     if quotes:
-        # Quotes are searched only after inline code is gone, so quotation
-        # marks inside code do not shift the pairing.
         visible = "".join(chars)
         if visible.count('"') % 2 == 0:
             for m in RE_QUOTE_STRAIGHT.finditer(visible):
                 blank(chars, m.start(), m.end())
         for rx in (RE_QUOTE_CURLY, RE_QUOTE_GERMAN):
             for m in rx.finditer(visible):
+                blank(chars, m.start(), m.end())
+    if urls:
+        for rx in (RE_LINK_TARGET, RE_URL, RE_FILE):
+            for m in rx.finditer("".join(chars)):
                 blank(chars, m.start(), m.end())
     return "".join(chars)
 
@@ -285,7 +288,9 @@ RE_COLON_REVEAL = re.compile(
 # clause (pronoun, auxiliary, "to" before a verb, a past form without an
 # article). Segments that open with a preposition, a number word or an
 # interjection, items with a capital letter (names) and gerund lists are left
-# out, as are list items, headings, tables and bold labels.
+# out, as are list items, headings, tables and bold labels. The start of a line
+# counts as the start of a sentence only when the line opens a paragraph or the
+# previous line ends with a sentence mark, so wrapped sentences are not reported.
 RE_KEYWORD_SEGMENT = re.compile(r"(?:^\s*|(?<=[.!?] ))([^.!?:;\n]{3,160}?):\s+(\S[^\n]*)")
 RE_KEYWORD_SPLIT = re.compile(r",\s*(?:(?:or|and)\s+)?|\s+or\s+")
 RE_KEYWORD_WORD = re.compile(r"[A-Za-z'\u2019]+")
@@ -310,13 +315,15 @@ KEYWORD_DETERMINERS = set(
 )
 
 
-def keyword_lists(masked: str) -> list[tuple[int, int]]:
+def keyword_lists(masked: str, sentence_start: bool = True) -> list[tuple[int, int]]:
     s = masked.strip()
     if not s or s[0] in "#|-*+" or re.match(r"\d+[.)]\s", s) or "**" in s or "__" in s:
         return []
     found = []
     for m in RE_KEYWORD_SEGMENT.finditer(masked):
         before, after = m.group(1).strip(), m.group(2)
+        if not sentence_start and not masked[:m.start(1)].strip():
+            continue
         if not re.search(r"\bor\b|,.*\band\b", before) or re.search(r"\d", before):
             continue
         items = [x.strip() for x in RE_KEYWORD_SPLIT.split(before) if x.strip()]
@@ -484,6 +491,8 @@ def check_text(
 
     # Active lines: code blocks, check:off regions and front matter
     # delimiters are skipped. Markers count only as a comment line of their own.
+    # Inside a check:off region, code fences do not count, otherwise an open
+    # fence would swallow the closing marker.
     active: list[tuple[int, str] | None] = []
     in_code = False
     off_since: int | None = None
@@ -504,11 +513,14 @@ def check_text(
             off_since = nr if marker.group(1) == "off" else None
             active.append(None)
             continue
+        if off_since is not None:
+            active.append(None)
+            continue
         if s.startswith("```") or s.startswith("~~~"):
             in_code = not in_code
             active.append(None)
             continue
-        if in_code or off_since is not None:
+        if in_code:
             active.append(None)
             continue
         active.append((nr, raw))
@@ -528,6 +540,7 @@ def check_text(
     vocabulary_hits: list[tuple[int, int, str, int, int, str]] = []
     title_case_headings: list[tuple[int, str]] = []
 
+    previous = ""
     for entry in active:
         if entry is None:
             new_paragraph = True
@@ -537,10 +550,12 @@ def check_text(
         if not RE_BLOCKQUOTE.sub("", raw).strip():
             new_paragraph = True
             continue
+        sentence_start = new_paragraph or previous.rstrip().endswith((".", "!", "?", ":"))
+        previous = raw
 
         masked = mask(raw, quotes=True)
         masked_unquoted = mask(raw, quotes=False)
-        is_heading = bool(RE_HEADING.match(raw))
+        is_heading = bool(RE_HEADING.match(masked_unquoted))
 
         # Artifacts often sit in URLs, so URLs stay visible here.
         # Quoted mentions ("[cite: 1]" in a change list) do not count.
@@ -586,7 +601,7 @@ def check_text(
         for m in RE_COLON_REVEAL.finditer(masked):
             report(nr, "colon-reveal", raw, m.start(), m.end())
         if not is_heading:
-            for start, end in keyword_lists(masked):
+            for start, end in keyword_lists(masked, sentence_start):
                 report(nr, "keyword-list", raw, start, end)
         for m in RE_FILLER.finditer(masked):
             report(nr, "filler", raw, m.start(), m.end())
@@ -746,16 +761,16 @@ def main(argv: list[str] | None = None) -> int:
         everything: list[Finding] = []
         for file in args.files:
             if file == "-":
-                text = sys.stdin.buffer.read().decode("utf-8")
+                text = sys.stdin.buffer.read().decode("utf-8-sig")
                 name = "<stdin>"
             else:
                 path = Path(file)
                 if not path.is_file():
                     raise CheckError(f"File not found: {file}")
-                text = path.read_text(encoding="utf-8")
+                text = path.read_text(encoding="utf-8-sig")
                 name = file
             everything.extend(check_text(text, name, wordlist, vocabulary, artifacts, set(args.ignore_rule)))
-    except (CheckError, UnicodeDecodeError) as error:
+    except (CheckError, UnicodeDecodeError, OSError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
 

@@ -24,6 +24,7 @@ ARTEFAKTE = pruefen.lade_artefakte(pruefen.STANDARD_ARTEFAKTE)
 
 HG = "\u2013"  # Halbgeviertstrich
 GV = "\u2014"  # Geviertstrich
+HZ = chr(0x2015)  # Horizontalstrich
 
 
 def regeln(text: str) -> set[str]:
@@ -52,6 +53,16 @@ class Striche(unittest.TestCase):
         self.assertEqual(regeln("Die E-Mail kam per Chat- und Teams-Nachricht."), set())
 
 
+    def test_doppelter_bindestrich_und_horizontalstrich(self):
+        self.assertIn("gedankenstrich", regeln("Das klappt--meistens."))
+        self.assertIn("gedankenstrich", regeln("Das klappt -- meistens."))
+        self.assertIn("gedankenstrich", regeln(f"Das ist gut {HZ} sehr gut."))
+
+    def test_doppelter_bindestrich_in_optionen_und_links(self):
+        self.assertEqual(regeln("Mit `--json` kommt die Ausgabe als JSON."), set())
+        self.assertEqual(regeln("Siehe [Setup](#einrichtung--betrieb) und [Hilfe](README.md#a--b)."), set())
+
+
 class Spannen(unittest.TestCase):
     def test_jahre(self):
         self.assertEqual(regeln("Von 2020-2024 lief das Projekt."), {"spanne"})
@@ -70,6 +81,17 @@ class Spannen(unittest.TestCase):
         self.assertEqual(regeln("Von 2020 bis 2024 lief das Projekt."), set())
 
 
+    def test_doppelter_bindestrich_ist_spanne(self):
+        self.assertEqual(regeln("Von 2020--2024 lief das Projekt."), {"spanne"})
+        self.assertEqual(regeln("Siehe S. 12--18."), {"spanne"})
+
+    def test_ueberlappende_spannen_zaehlen_einmal(self):
+        for text in ("Siehe S. 2020-2024.", "Siehe S. 9-12 Uhr."):
+            with self.subTest(text=text):
+                treffer = pruefen.pruefe_text(text, "test", WORTLISTE, ARTEFAKTE)
+                self.assertEqual([t.regel for t in treffer], ["spanne"])
+
+
 class Satzmuster(unittest.TestCase):
     def test_kontrast(self):
         self.assertIn("kontrast", regeln("Das ist nicht nur schnell, sondern auch billig."))
@@ -85,6 +107,9 @@ class Satzmuster(unittest.TestCase):
         text = "Außerdem gilt das.\n\nZudem gilt jenes."
         self.assertIn("verbindungswort", regeln(text))
         self.assertNotIn("verbindungswort", regeln("Außerdem gilt das.\n\nDas gilt auch."))
+
+    def test_verbindungswoerter_im_zitatblock(self):
+        self.assertIn("verbindungswort", regeln("> Außerdem gilt das.\n>\n> Zudem gilt jenes."))
 
     def test_doppelpunkt_pointe(self):
         self.assertIn("doppelpunkt-pointe", regeln("Wir haben getestet. Das Ergebnis: alles gut."))
@@ -120,6 +145,13 @@ class Satzmuster(unittest.TestCase):
         self.assertIn("floskel", regeln("Kurz gesagt, es passt."))
         self.assertIn("floskel", regeln("Gerne! Der Bericht folgt."))
         self.assertIn("ueberleitungsfrage", regeln("Was bedeutet das konkret? Wir sparen Zeit."))
+
+    def test_ueberleitungsfrage_als_ueberschrift(self):
+        self.assertEqual(regeln("## Und jetzt?\n\nWir sparen Zeit."), set())
+        self.assertEqual(regeln("> ## Und jetzt?\n>\n> Wir sparen Zeit."), set())
+
+    def test_stichwortliste_mit_fettem_schlagwort(self):
+        self.assertEqual(regeln("__Kosten, Termine oder Ablauf__: Die Details folgen nächste Woche."), set())
 
     def test_verben(self):
         self.assertIn("verb-ausweichend", regeln("Das Haus dient als Museum."))
@@ -160,11 +192,18 @@ class Zeichen(unittest.TestCase):
     def test_codeblock(self):
         self.assertEqual(regeln(f'```\nDas ist gut {HG} sehr "gut"\n```'), set())
 
+    def test_zollzeichen(self):
+        self.assertEqual(regeln('Ein 27" Monitor steht bereit.'), set())
+        self.assertEqual(regeln('Ein 27" Monitor, genannt „breit“, steht bereit.'), set())
+        self.assertIn("anfuehrungszeichen", regeln('Ein 27" Monitor heißt "breit".'))
+        self.assertIn("anfuehrungszeichen", regeln('Eine Quote wie „38 von 38" hilft nicht.'))
+
     def test_betrag(self):
         self.assertEqual(regeln(f"Das kostet 12,{HG} im Monat."), {"betrag"})
 
     def test_platzhalter(self):
         self.assertIn("platzhalter", regeln("Sehr geehrte [Name einfügen],"))
+        self.assertIn("platzhalter", regeln("Die Zahlen fehlen noch [TODO]."))
         self.assertEqual(regeln("Siehe [Name](https://example.at)."), set())
 
 
@@ -176,6 +215,12 @@ class Wortliste(unittest.TestCase):
 
     def test_zitat_bleibt(self):
         self.assertEqual(regeln("Im Bericht steht „Treffen im Januar“."), set())
+
+    def test_zitat_mit_url_am_ende(self):
+        self.assertEqual(regeln("Er schrieb „Treffen im Januar auf https://x.at“ dazu."), set())
+
+    def test_zitatzeichen_im_code(self):
+        self.assertIn("wortliste", regeln("Er nutzt `„` im Januar und schreibt “ dazu."))
 
     def test_lehnuebersetzung_jahr(self):
         self.assertIn("lehnuebersetzung", regeln("Das war in 2024 so."))
@@ -190,6 +235,48 @@ class Wortliste(unittest.TestCase):
     def test_pruefen_aus(self):
         text = f"<!-- pruefen:aus -->\nIm Januar {HG} sicher.\n<!-- pruefen:an -->\nIm Jänner."
         self.assertEqual(regeln(text), set())
+
+
+    def test_erwaehnung_schaltet_nicht_ab(self):
+        self.assertIn("wortliste", regeln("Der Marker `<!-- pruefen:aus -->` steht hier.\n\nIm Januar."))
+        self.assertIn("wortliste", regeln("Dafür gibt es pruefen:aus im Text.\n\nIm Januar."))
+
+    def test_marker_im_codeblock_schaltet_nicht_ab(self):
+        self.assertIn("wortliste", regeln("```\n<!-- pruefen:aus -->\n```\n\nIm Januar."))
+
+    def test_offener_codezaun_im_ausnahmebereich(self):
+        self.assertIn("wortliste", regeln("<!-- pruefen:aus -->\n```\nx\n<!-- pruefen:an -->\n\nIm Januar."))
+
+
+# Regeln, die jede Vorher-Fassung in references/beispiele.md auslösen muss. Der
+# Nominalstil ist bewusst leer: Das Skript erkennt ihn nicht, nur das Modell.
+ERWARTET = {
+    "Kunden-E-Mail im Klartext": {"gedankenstrich", "kontrast", "floskel", "spanne", "wortliste"},
+    "Interne Teams-Nachricht": {"inline-header", "verb-ausweichend"},
+    "Kontaktabsatz mit Stichwortliste": {"stichwortliste"},
+    "Artikelabsatz mit aufgeblähter Bedeutung": {"gedankenstrich"},
+    "Dossier-Absatz im Nominalstil": set(),
+    "Marketing-Post": {"emoji", "kontrast", "gedankenstrich", "doppelpunkt-pointe"},
+}
+
+
+class Beispiele(unittest.TestCase):
+    def test_vorher_fassungen_werden_erkannt(self):
+        fassungen: dict[str, list[str]] = {}
+        titel, innen = "", False
+        for zeile in (SKILL / "references" / "beispiele.md").read_text(encoding="utf-8").splitlines():
+            if zeile.startswith("## "):
+                titel = zeile[3:].strip()
+            elif zeile.strip() == "<!-- pruefen:aus -->":
+                innen = True
+            elif zeile.strip() == "<!-- pruefen:an -->":
+                innen = False
+            elif innen:
+                fassungen.setdefault(titel, []).append(zeile)
+        self.assertEqual(set(fassungen), set(ERWARTET))
+        for titel, erwartet in ERWARTET.items():
+            with self.subTest(titel=titel):
+                self.assertLessEqual(erwartet, regeln("\n".join(fassungen[titel])))
 
 
 class Kommandozeile(unittest.TestCase):
@@ -208,6 +295,19 @@ class Kommandozeile(unittest.TestCase):
     def test_fehlende_wortliste(self):
         ergebnis = self.lauf("--wortliste", "/gibt/es/nicht.md", "-", eingabe="Text.")
         self.assertEqual(ergebnis.returncode, 2)
+
+    def test_falsche_spalten(self):
+        with tempfile.TemporaryDirectory() as ordner:
+            falsch = Path(ordner) / "falsch.md"
+            falsch.write_text("| A | B | C |\n|---|---|---|\n| x | y | z |\n", encoding="utf-8")
+            for option in ("--wortliste", "--artefakte"):
+                with self.subTest(option=option):
+                    self.assertEqual(self.lauf(option, str(falsch), "-", eingabe="Text.").returncode, 2)
+
+    def test_offener_ausnahmebereich(self):
+        ergebnis = self.lauf("-", eingabe="<!-- pruefen:aus -->\nText.")
+        self.assertEqual(ergebnis.returncode, 2)
+        self.assertIn("pruefen:an", ergebnis.stderr.decode("utf-8"))
 
     def test_anderer_arbeitsordner(self):
         with tempfile.TemporaryDirectory() as ordner:

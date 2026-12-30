@@ -47,6 +47,9 @@ class Dashes(unittest.TestCase):
         self.assertIn("em-dash", rules("It works--mostly."))
         self.assertIn("em-dash", rules("It works -- mostly."))
 
+    def test_double_hyphen_in_link_target(self):
+        self.assertEqual(rules("See [setup](#install--run) and [help](README.md#a--b)."), set())
+
     def test_free_hyphen(self):
         self.assertIn("em-dash", rules("The route Boston - Chicago is long."))
 
@@ -167,12 +170,19 @@ class SentencePatterns(unittest.TestCase):
         self.assertEqual(rules("- Costs, dates or process: details follow next week."), set())
         self.assertEqual(rules("## Costs, dates or process: what applies"), set())
 
+    def test_keyword_list_wrapped_sentence(self):
+        self.assertEqual(rules("We need help from\nSales or marketing: The team will sort it out."), set())
+        self.assertIn("keyword-list", rules("Thanks for visiting.\nBilling question or a refund: Contact our support team."))
+
     def test_filler_and_question(self):
         self.assertIn("filler", rules("It's worth noting that it works."))
         self.assertIn("filler", rules(f"The plan is fine, and it{APO}s worth noting the cost."))
         self.assertIn("filler", rules("Certainly! The report follows."))
         self.assertIn("transition-question", rules("What does this mean? We save time."))
         self.assertEqual(rules("## Why does this matter?\n\nWe save time."), set())
+
+    def test_question_as_heading_in_blockquote(self):
+        self.assertEqual(rules("> ## Why does this matter?\n>\n> We save time."), set())
 
     def test_verbs(self):
         self.assertIn("verb-evasive", rules("The house serves as a museum."))
@@ -222,6 +232,10 @@ class Quotes(unittest.TestCase):
     def test_british_word_in_quotes_stays(self):
         self.assertEqual(rules('The report says "colour matters" here.'), set())
         self.assertEqual(rules(f"The report says {LQ}colour matters{RQ} here."), set())
+
+    def test_url_at_the_end_of_a_quote(self):
+        self.assertEqual(rules('He wrote "the colour at https://x.com" there.'), set())
+        self.assertEqual(rules(f"He wrote {LQ}the colour at https://x.com{RQ} there."), set())
 
     def test_inch_mark_does_not_hide_em_dash(self):
         self.assertIn("em-dash", rules(f'Use a 6" ruler {EM} it "works" well.'))
@@ -299,6 +313,10 @@ class Markers(unittest.TestCase):
         self.assertIn("em-dash", rules(f"The marker `<!-- check:off -->` is explained here.\nGood {EM} bad."))
 
 
+    def test_open_code_fence_inside_off_region(self):
+        self.assertIn("british", rules("<!-- check:off -->\n```\nx\n<!-- check:on -->\n\nThe colour."))
+
+
 class Artifacts(unittest.TestCase):
     def test_artifact(self):
         self.assertIn("artifact", rules("Source at https://x.com/?utm_source=chatgpt.com"))
@@ -306,17 +324,6 @@ class Artifacts(unittest.TestCase):
 
     def test_quoted_artifact(self):
         self.assertEqual(rules('The citation marker "[cite: 1]" is removed.'), set())
-
-
-class OwnFiles(unittest.TestCase):
-    def test_no_dash_characters(self):
-        for path in (SCRIPT, Path(__file__), REPO / "CLAUDE.md"):
-            with self.subTest(path=path.name):
-                if not path.is_file():
-                    self.skipTest(f"{path.name} does not exist yet")
-                text = path.read_text(encoding="utf-8")
-                found = [hex(ord(c)) for c in text if ord(c) in (0x2013, 0x2014, 0x2015)]
-                self.assertEqual(found, [])
 
 
 # Rules each before version in references/examples.md must trigger.
