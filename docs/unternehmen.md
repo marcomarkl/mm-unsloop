@@ -64,7 +64,7 @@ Arbeitet das Team nur mit Claude Code, genügt ein Eintrag unter „Organization
       "source": {
         "source": "github",
         "repo": "marcomarkl/mm-unsloop",
-        "ref": "v1.0.0"
+        "ref": "v1.0.1"
       }
     }
   },

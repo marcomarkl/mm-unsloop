@@ -21,7 +21,7 @@ Through your Claude account, the plugin is available in chat, in Cowork and in C
 
 Turn on "Sync automatically" for the marketplace to get new versions without further steps. In the terminal, the plugin appears in Claude Code 2.1.273 or later if you are signed in with the same account.
 
-Without a Claude account, one line in Claude Code is enough. This installation stays on the computer. Skip it if you already have the plugin through your account.
+Without a Claude account, one line in Claude Code 2.1.275 or later is enough. This installation stays on the computer. Skip it if you already have the plugin through your account.
 
 ```
 /plugin install mm-unsloop --marketplace marcomarkl/mm-unsloop

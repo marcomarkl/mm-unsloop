@@ -190,6 +190,8 @@ RE_SPANNEN = [
 RE_BETRAG = re.compile(r"\d," + STRICH_KLASSE + r"{1,2}")
 RE_STRICH = re.compile("[" + STRICHE + "]")
 RE_DOPPELSTRICH = re.compile(r"(?<=\w)--(?=\w)")
+# Doppelte Bindestriche in Ankern (#alt--neu) und HTML-Tags sind keine Gedankenstriche.
+RE_ANKER = re.compile(r"#\S*|<[A-Za-z/][^<>]*>")
 RE_BINDESTRICH_FREI = re.compile(r"(?<=[^\s|]) -{1,2} (?=[^\s|])")
 
 RE_KONTRAST = [
@@ -300,6 +302,12 @@ RE_EMOJI = re.compile(
     r"^\s*(?:[-*+>]\s+|#{1,6}\s+)?[\U0001F300-\U0001FAFF☀-➿⭐✅]"
 )
 RE_TRENNLINIE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
+# Ein Zaun öffnet mit mindestens drei Zeichen. Nach Backticks darf in der Zeile
+# kein weiterer Backtick folgen, sonst ist es Inline-Code.
+RE_ZAUN = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})")
+# „Das passt.“ beendet einen Satz ebenso wie ein Punkt allein.
+RE_SATZENDE = re.compile(r"[.!?:][\"“”»)\]*_]*\s*$")
+RE_ZITATGRENZE = re.compile("[„“]")
 RE_MARKER = re.compile(r"^\s*<!--\s*pruefen:(aus|an)\s*-->\s*$")
 RE_UEBERSCHRIFT = re.compile(r"^\s*#{1,6}\s+(.+?)\s*#*\s*$")
 FUNKTIONSWOERTER = {
@@ -318,15 +326,53 @@ def ausschnitt(zeile: str, start: int, ende: int, rand: int = 30) -> str:
     return ("…" if a > 0 else "") + text + ("…" if b < len(zeile) else "")
 
 
-def ist_zollzeichen(zeile: str, pos: int) -> bool:
-    """Ein gerades Zeichen nach einer Ziffer (27") steht für Zoll.
+def codezeilen(zeilen: list[str], index: int, zaun: str, offen: dict[str, int]) -> int:
+    """Index der letzten Zeile des Codeblocks, der bei index beginnt.
 
-    Ausgenommen ist das Ende eines Zitats, das mit „ offen ist („38 von 38").
+    Ein Block endet mit demselben Zeichen in mindestens gleicher Länge. Ohne
+    Gegenstück zählt nur die Zaunzeile selbst, sonst bliebe der Rest der Datei
+    still ungeprüft. offen merkt sich erfolglose Suchen je Zeichen.
     """
-    davor = zeile[:pos]
-    if not davor or not davor[-1].isdigit():
-        return False
-    return davor.rfind("„") <= max(davor.rfind("“"), davor.rfind('"'))
+    if len(zaun) >= offen.get(zaun[0], len(zaun) + 1):
+        return index
+    for i in range(index + 1, len(zeilen)):
+        s = zeilen[i].strip()
+        if len(s) >= len(zaun) and not s.strip(zaun[0]):
+            return i
+    offen[zaun[0]] = len(zaun)
+    return index
+
+
+def gerade_anfuehrungszeichen(zeile: str) -> list[int]:
+    """Stellen gerader Anführungszeichen ohne Zollzeichen (27").
+
+    In einem mit „ offenen Zitat ist ein Zeichen nach einer Ziffer nur dann ein
+    Zollzeichen, wenn das Zitat erst danach mit “ endet („Der 27"-Monitor“),
+    sonst schließt es selbst das Zitat („38 von 38").
+    """
+    stellen: list[int] = []
+    offen = False
+    grenze: re.Match[str] | None = None
+    for pos, zeichen in enumerate(zeile):
+        if zeichen in "„“":
+            offen = zeichen == "„"
+        elif zeichen == '"':
+            zoll = pos > 0 and zeile[pos - 1].isdigit()
+            if zoll and offen:
+                if grenze is None or grenze.start() < pos:
+                    grenze = RE_ZITATGRENZE.search(zeile, pos)
+                zoll = grenze is not None and grenze.group(0) == "“"
+            if not zoll:
+                stellen.append(pos)
+                offen = False
+    return stellen
+
+
+def dekodiere(daten: bytes, name: str) -> str:
+    try:
+        return daten.decode("utf-8-sig")
+    except UnicodeDecodeError as fehler:
+        raise PruefFehler(f"{name}: kein gültiges UTF-8 ({fehler.reason} an Stelle {fehler.start})") from fehler
 
 
 def pruefe_text(
@@ -351,7 +397,8 @@ def pruefe_text(
     # Kommentarzeile. Im pruefen:aus-Bereich zählen keine Codezäune, sonst
     # verschluckt ein offener Zaun den Endmarker.
     aktiv: list[tuple[int, str] | None] = []
-    im_code = False
+    code_bis = -1  # letzte Zeile des laufenden Codeblocks
+    ohne_ende: dict[str, int] = {}
     aus_seit: int | None = None
     frontmatter = bool(zeilen) and zeilen[0].strip() == "---"
     for index, roh in enumerate(zeilen):
@@ -365,7 +412,10 @@ def pruefe_text(
                 frontmatter = False
                 aktiv.append(None)
                 continue
-        marker = None if im_code else RE_MARKER.match(roh)
+        if index <= code_bis:
+            aktiv.append(None)
+            continue
+        marker = RE_MARKER.match(roh)
         if marker:
             aus_seit = nr if marker.group(1) == "aus" else None
             aktiv.append(None)
@@ -373,11 +423,9 @@ def pruefe_text(
         if aus_seit is not None:
             aktiv.append(None)
             continue
-        if s.startswith("```") or s.startswith("~~~"):
-            im_code = not im_code
-            aktiv.append(None)
-            continue
-        if im_code:
+        beginn = RE_ZAUN.match(roh)
+        if beginn:
+            code_bis = codezeilen(zeilen, index, beginn.group(1), ohne_ende)
             aktiv.append(None)
             continue
         aktiv.append((nr, roh))
@@ -404,7 +452,7 @@ def pruefe_text(
         if not RE_ZITATBLOCK.sub("", roh).strip():
             neuer_absatz = True
             continue
-        satzanfang = neuer_absatz or vorige_zeile.rstrip().endswith((".", "!", "?", ":"))
+        satzanfang = neuer_absatz or bool(RE_SATZENDE.search(vorige_zeile))
         vorige_zeile = roh
 
         maske = maskiere(roh, zitate=True)
@@ -433,8 +481,11 @@ def pruefe_text(
         for m in RE_STRICH.finditer(maske):
             if m.start() not in belegt:
                 melde(nr, "gedankenstrich", roh, m.start(), m.end())
+        anker: set[int] = set()
+        for m in RE_ANKER.finditer(maske):
+            anker.update(range(m.start(), m.end()))
         for m in RE_DOPPELSTRICH.finditer(maske):
-            if m.start() not in belegt:
+            if m.start() not in belegt and m.start() not in anker:
                 melde(nr, "gedankenstrich", roh, m.start(), m.end(), "doppelter Bindestrich als Gedankenstrich")
         for m in RE_BINDESTRICH_FREI.finditer(maske):
             if m.start() not in belegt:
@@ -452,7 +503,7 @@ def pruefe_text(
             m = RE_VERBINDUNG_ANFANG.match(maske)
             if m:
                 absatzanfaenge.append((nr, roh, m))
-        neuer_absatz = False
+        neuer_absatz = ist_ueberschrift
 
         for m in RE_DOPPELPUNKT_POINTE.finditer(maske):
             melde(nr, "doppelpunkt-pointe", roh, m.start(), m.end())
@@ -481,9 +532,8 @@ def pruefe_text(
 
         if "„" in maske_ohne_zitat or "„" in roh:
             deutsche_zeichen = True
-        for pos, zeichen in enumerate(maske_ohne_zitat):
-            if zeichen == '"' and not ist_zollzeichen(maske_ohne_zitat, pos):
-                gerade_zeichen.append((nr, roh, pos))
+        for pos in gerade_anfuehrungszeichen(maske_ohne_zitat):
+            gerade_zeichen.append((nr, roh, pos))
         pos = maske_ohne_zitat.find("”")
         if pos >= 0:
             englische_zeichen.append((nr, roh, pos))
@@ -599,14 +649,14 @@ def main(argv: list[str] | None = None) -> int:
         alle: list[Treffer] = []
         for datei in args.dateien:
             if datei == "-":
-                text = sys.stdin.buffer.read().decode("utf-8-sig")
                 name = "<stdin>"
+                text = dekodiere(sys.stdin.buffer.read(), name)
             else:
                 pfad = Path(datei)
                 if not pfad.is_file():
                     raise PruefFehler(f"Datei nicht gefunden: {datei}")
-                text = pfad.read_text(encoding="utf-8-sig")
                 name = datei
+                text = dekodiere(pfad.read_bytes(), name)
             alle.extend(pruefe_text(text, name, wortliste, artefakte, set(args.ignoriere_regel)))
     except (PruefFehler, UnicodeDecodeError, OSError) as fehler:
         print(f"Fehler: {fehler}", file=sys.stderr)

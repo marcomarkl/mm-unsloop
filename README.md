@@ -23,7 +23,7 @@ Das Plugin läuft in der Claude-App, in Cowork, in Claude Code, in ChatGPT und i
 
 Schalte beim Marktplatz „Sync automatically“ ein, dann kommen neue Versionen von selbst. Im Terminal erscheint das Plugin ab Claude Code 2.1.273, wenn du dort mit demselben Konto angemeldet bist.
 
-Ohne Claude-Konto genügt in Claude Code eine Zeile. Diese Installation bleibt auf dem Rechner. Wer das Plugin schon über das Konto hat, braucht sie nicht.
+Ohne Claude-Konto genügt in Claude Code ab Version 2.1.275 eine Zeile. Diese Installation bleibt auf dem Rechner. Wer das Plugin schon über das Konto hat, braucht sie nicht.
 
 ```
 /plugin install mm-unsloop --marketplace marcomarkl/mm-unsloop
